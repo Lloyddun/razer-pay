@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Razerning - Assistant Financier</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- Firebase SDKs -->
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+
+    <style>
+        body { background-color: #0f172a; color: white; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+        
+        /* Styles Bulles de Chat */
+        .bot-msg { background: #1e293b; color: #e2e8f0; border-radius: 0 15px 15px 15px; padding: 12px 16px; max-width: 85%; margin-bottom: 12px; font-size: 14px; line-height: 1.5; box-shadow: 0 2px 5px rgba(0,0,0,0.2); align-self: flex-start; position: relative; border-left: 3px solid #22c55e; animation: slideInLeft 0.3s ease-out; }
+        .admin-msg { background: #334155; border-left: 3px solid #f59e0b; } 
+        .user-msg { background: #2563eb; color: white; border-radius: 15px 0 15px 15px; padding: 12px 16px; max-width: 85%; margin-bottom: 12px; font-size: 14px; align-self: flex-end; box-shadow: 0 2px 5px rgba(0,0,0,0.2); animation: slideInRight 0.3s ease-out; }
+        .system-msg { background: rgba(34, 197, 94, 0.1); color: #4ade80; font-family: monospace; font-size: 11px; text-align: center; width: 100%; padding: 4px; margin-bottom: 8px; border-radius: 4px; border: 1px dashed #22c55e; }
+        
+        @keyframes slideInLeft { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+        @keyframes slideInRight { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: translateX(0); } }
+        
+        .typing { display: flex; gap: 4px; padding: 8px 12px; background: #1e293b; border-radius: 0 15px 15px 15px; width: fit-content; margin-bottom: 10px; align-self: flex-start; }
+        .dot { width: 6px; height: 6px; background: #94a3b8; border-radius: 50%; animation: bounce 1.4s infinite ease-in-out both; }
+        .dot:nth-child(1) { animation-delay: -0.32s; }
+        .dot:nth-child(2) { animation-delay: -0.16s; }
+        @keyframes bounce { 0%, 80%, 100% { transform: scale(0); } 40% { transform: scale(1); } }
+
+        .action-btn { background: rgba(30, 41, 59, 0.8); border: 1px solid #3b82f6; color: #60a5fa; padding: 8px 16px; border-radius: 20px; font-size: 12px; font-weight: bold; cursor: pointer; transition: all 0.2s; margin-right: 6px; margin-bottom: 6px; display: inline-block; }
+        .action-btn:active { background: #3b82f6; color: white; transform: scale(0.95); }
+        
+        .btn-approve { background: #166534; border: 1px solid #22c55e; color: #86efac; }
+        .btn-reject { background: #7f1d1d; border: 1px solid #ef4444; color: #fca5a5; }
+        
+        /* Logo Admin Bizarre */
+        .weird-logo { cursor: pointer; opacity: 0.3; transition: opacity 0.3s; }
+        .weird-logo:hover { opacity: 1; }
+
+        /* Modal Admin */
+        .admin-modal { position: fixed; inset: 0; background: rgba(0,0,0,0.9); display: flex; align-items: center; justify-content: center; z-index: 50; animation: fadeIn 0.2s; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 2px; }
+    </style>
+</head>
+<body>
+
+    <div id="root" class="w-full h-full max-w-md mx-auto flex flex-col bg-slate-950 shadow-2xl relative"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- CONFIGURATION FIREBASE ---
+        const firebaseConfig = {
+            apiKey: "AIzaSyDcRyNwzZEmB85Wl6i2TeDxRFrMZLK4ZcA",
+            authDomain: "razermining-f1741.firebaseapp.com",
+            projectId: "razermining-f1741",
+            storageBucket: "razermining-f1741.firebasestorage.app",
+            messagingSenderId: "1037179665926",
+            appId: "1:1037179665926:web:c3b4d4a3435938e0d84d87"
+        };
+
+        if (!firebase.apps.length) { firebase.initializeApp(firebaseConfig); }
+        const db = firebase.firestore();
+        const APP_COLLECTION = "razerning_final_prod"; 
+
+        // --- DONNÉES ---
+        const COUNTRY_OPERATORS = {
+            "Gabon": ["Airtel Gabon", "Moov Gabon"],
+            "Cameroun": ["Orange Cameroun", "MTN Cameroun", "Ananas Money"],
+            "Congo": ["Airtel Congo", "MTN Congo"] // Moov retiré de la liste principale
+        };
+
+        const NUM_AIRTEL_CONGO = "076225865"; // Principal
+        const NUM_MOOV_CONGO = "062371456";   // Secours
+
+        const ADMIN_LOGIN_CODE = "076225865"; 
+        const USD_RATE = 655;
+
+        // --- ICONE BIZARRE (ALIEN) ---
+        const AlienIcon = () => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-purple-500 animate-pulse">
+                <path d="M12 2c-4 0-8 4-8 9v2a3 3 0 0 0 3 3h1a3 3 0 0 0 3-3v-2h2v2a3 3 0 0 0 3 3h1a3 3 0 0 0 3-3v-2c0-5-4-9-8-9z"/>
+                <path d="M9 10h.01"/>
+                <path d="M15 10h.01"/>
+                <path d="M10 16a2 2 0 0 0 4 0"/>
+            </svg>
+        );
+
+        // --- COMPOSANT BOT ---
+        function BotApp() {
+            const [messages, setMessages] = useState([]);
+            const [input, setInput] = useState('');
+            const [isTyping, setIsTyping] = useState(false);
+            const [sessionEnded, setSessionEnded] = useState(false); 
+            
+            const [step, setStep] = useState('INIT'); 
+            const [isAdminMode, setIsAdminMode] = useState(false);
+            const [showAdminAuth, setShowAdminAuth] = useState(false);
+            const [adminInputCode, setAdminInputCode] = useState('');
+
+            const [userData, setUserData] = useState(null);
+            const [txData, setTxData] = useState({ type: '', operator: '', usdAmount: 0, fcfaAmount: 0, phone: '' });
+            
+            const messagesEndRef = useRef(null);
+            const scrollToBottom = () => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+            useEffect(scrollToBottom, [messages, isTyping]);
+
+            // Helpers Messages
+            const botSay = (text, delay = 1000, options = null, isAdminMsg = false) => {
+                setIsTyping(true);
+                setTimeout(() => {
+                    setIsTyping(false);
+                    setMessages(prev => [...prev, { sender: isAdminMsg ? 'admin_bot' : 'bot', text, options }]);
+                }, delay);
+            };
+            const sysSay = (text) => setMessages(prev => [...prev, { sender: 'system', text }]);
+            const userSay = (text) => setMessages(prev => [...prev, { sender: 'user', text }]);
+
+            // 1. Démarrage
+            useEffect(() => {
+                botSay("🤖 **Bienvenue sur le Bot Financier Razerning.**\n\nVeuillez vous identifier avec votre **ID DE COMPTE**.");
+                setStep('ID_CHECK');
+            }, []);
+
+            // --- LOGIQUE INTELLIGENTE SMS (TOLÉRANCE) ---
+            const verifySmartAmount = (sms, expectedAmount) => {
+                // Nettoyer le message
+                const cleanSms = sms.replace(/[^0-9]/g, " "); // Garde seulement les chiffres et espaces
+                const numbers = cleanSms.split(/\s+/).filter(n => n.length >= 3); // Garde les nombres de 3 chiffres min
+
+                // Convertir le montant attendu en chaîne pour analyser les premiers chiffres
+                const expectedStr = expectedAmount.toString();
+                // Prendre les 2 premiers chiffres (ex: "14" pour "14500")
+                const prefix = expectedStr.substring(0, 2);
+
+                let matchFound = false;
+                let foundAmount = 0;
+
+                for (let numStr of numbers) {
+                    const num = parseInt(numStr);
+                    // 1. Vérifier si le nombre commence par le même préfixe (ex: 14...)
+                    // 2. Vérifier si le nombre est proche du montant attendu (ex: entre 14000 et 16000 pour 14500)
+                    // Tolérance large pour accepter les frais inclus
+                    if (numStr.startsWith(prefix) && num >= expectedAmount - 500 && num <= expectedAmount + 5000) {
+                        matchFound = true;
+                        foundAmount = num;
+                        break;
+                    }
+                }
+                
+                return { valid: matchFound, detected: foundAmount };
+            };
+
+            // --- ÉCOUTE ADMIN (Temps Réel) ---
+            useEffect(() => {
+                if (!isAdminMode) return;
+                const unsub = db.collection(APP_COLLECTION).doc('data').collection('pending_transactions')
+                    .where('status', '==', 'pending')
+                    .onSnapshot(snapshot => {
+                        snapshot.docChanges().forEach(change => {
+                            if (change.type === "added") {
+                                const req = change.doc.data();
+                                const reqId = change.doc.id;
+                                const actionLabel = req.type === 'deposit' ? '📥 DÉPÔT' : '📤 RETRAIT';
+                                const feeInfo = req.type === 'withdraw' 
+                                    ? `\nFrais (${(req.feeRate * 100).toFixed(1)}%): $${req.feeAmount.toFixed(2)}` 
+                                    : "";
+                                
+                                botSay(
+                                    `🔔 **NOUVELLE DEMANDE**\n\n` +
+                                    `👤 **${req.userName}** (${req.country})\n` +
+                                    `📱 ${req.operator} | ${req.phone || 'N/A'}\n` +
+                                    `💰 **${Math.floor(req.fcfaAmount).toLocaleString()} FCFA** ($${req.usdAmount})${feeInfo}\n` +
+                                    `Type: ${actionLabel}\n` +
+                                    `ID: ${req.userId}\n` +
+                                    `Statut Compte: ${req.isVerified ? '✅ VÉRIFIÉ' : '❌ NON VÉRIFIÉ'}`, 
+                                    500,
+                                    [{ label: "✅ CONFIRMER", val: `APPROVE_${reqId}`, type: 'approve' }, { label: "❌ REFUSER", val: `REJECT_${reqId}`, type: 'reject' }],
+                                    true
+                                );
+                            }
+                        });
+                    });
+                return () => unsub();
+            }, [isAdminMode]);
+
+            // --- AUTH ADMIN SECRÈTE ---
+            const handleAdminSubmit = () => {
+                if (adminInputCode === ADMIN_LOGIN_CODE) {
+                    setIsAdminMode(true);
+                    setShowAdminAuth(false);
+                    setAdminInputCode('');
+                    botSay("🔐 **MODE SUPERVISEUR ACTIVÉ**\n\nEn attente des transactions...", 500, [{ label: "Déconnexion", val: "LOGOUT" }], true);
+                } else {
+                    alert("Accès Refusé.");
+                    setAdminInputCode('');
+                    setShowAdminAuth(false);
+                }
+            };
+
+            // --- GESTION DES ENTRÉES ---
+            const handleSend = async (val = input) => {
+                if (!val.trim()) return;
+                
+                // --- PRIORITÉ ABSOLUE : DÉCONNEXION ADMIN ---
+                if (val === 'LOGOUT') {
+                    setIsAdminMode(false);
+                    setStep('ID_CHECK');
+                    setMessages([]); // Clear chat
+                    botSay("🤖 **Bienvenue sur le Bot Financier Razerning.**\n\nVeuillez vous identifier avec votre **ID DE COMPTE**.");
+                    setInput('');
+                    return;
+                }
+
+                // Afficher message utilisateur
+                if (!val.startsWith('APPROVE_') && !val.startsWith('REJECT_')) {
+                    userSay(val);
+                }
+                setInput('');
+
+                // --- 1. AUTH UTILISATEUR ---
+                if (step === 'ID_CHECK') {
+                    setIsTyping(true);
+                    try {
+                        const docRef = db.collection(APP_COLLECTION).doc('data').collection('users').doc(val.trim());
+                        const doc = await docRef.get();
+
+                        if (doc.exists) {
+                            const data = doc.data();
+                            if (data.isBlocked) { botSay("⛔ Compte Bloqué."); return; }
+                            setUserData({ id: doc.id, ...data });
+                            botSay(`✅ Bonjour **${data.firstName}** (${data.country}).\nSolde: $${data.usdBalance.toFixed(2)}\nStatut: ${data.isVerified ? "Vérifié" : "Standard"}`);
+                            setTimeout(() => {
+                                botSay("Quelle opération ?", 500, [{ label: "📥 Dépôt", val: "DEP" }, { label: "📤 Retrait", val: "WIT" }]);
+                                setStep('MENU');
+                            }, 1000);
+                        } else { botSay("❌ ID introuvable."); }
+                    } catch (e) { botSay("Erreur connexion DB."); }
+                    setIsTyping(false);
+                }
+
+                // --- 2. MENU ---
+                else if (step === 'MENU') {
+                    if (val === 'DEP') setTxData({ ...txData, type: 'deposit' });
+                    else if (val === 'WIT') setTxData({ ...txData, type: 'withdraw' });
+                    else return;
+
+                    const ops = COUNTRY_OPERATORS[userData.country] || ["Standard"];
+                    botSay(`Opérateur au ${userData.country} :`, 800, ops.map(o => ({ label: o, val: o })));
+                    setStep('SELECT_OP');
+                }
+
+                // --- 3. SELECTION OP ---
+                else if (step === 'SELECT_OP') {
+                    if (userData.country === 'Congo' && val.includes('MTN')) {
+                        botSay("⚠️ **Service Indisponible**\n\nMTN Mobile Money est en maintenance.\nVeuillez utiliser Airtel Congo ou Moov Congo (via backup).");
+                        return;
+                    }
+                    setTxData(prev => ({ ...prev, operator: val }));
+                    botSay(`Combien de dollars ($) ?`);
+                    setStep('AMOUNT_CHECK');
+                }
+
+                // --- 4. MONTANT & FRAIS (RETRAIT) ---
+                else if (step === 'AMOUNT_CHECK') {
+                    const amount = parseFloat(val);
+                    if (isNaN(amount) || amount <= 0) return botSay("Montant invalide.");
+                    
+                    // Vérif Retrait + Calcul Frais
+                    if (txData.type === 'withdraw') {
+                        if (amount > userData.usdBalance) return botSay(`❌ Solde insuffisant. Disponible : $${userData.usdBalance.toFixed(2)}`);
+                        
+                        const feeRate = userData.isVerified ? 0.115 : 0.13; 
+                        const feeAmount = amount * feeRate;
+                        const netAmount = amount - feeAmount;
+                        const fcfaNet = Math.floor(netAmount * USD_RATE);
+
+                        setTxData(prev => ({ ...prev, usdAmount: amount, fcfaAmount: fcfaNet, feeRate, feeAmount, netAmount }));
+                        
+                        botSay(
+                            `📤 **Confirmation Retrait**\n` +
+                            `Montant : $${amount}\n` +
+                            `Frais (${(feeRate*100).toFixed(1)}%) : -$${feeAmount.toFixed(2)}\n` +
+                            `Net : **${fcfaNet.toLocaleString()} FCFA**\n\n` +
+                            `Confirmer ?`, 
+                            500, 
+                            [{ label: "✅ OUI", val: "CONFIRM_AMOUNT" }, { label: "❌ NON", val: "CANCEL" }]
+                        );
+                    } else {
+                        // Dépôt
+                        const fcfa = Math.floor(amount * USD_RATE);
+                        setTxData(prev => ({ ...prev, usdAmount: amount, fcfaAmount: fcfa }));
+                        botSay(`📥 **Dépôt** : $${amount} = **${fcfa.toLocaleString()} FCFA**.\nConfirmer ?`, 500, [{ label: "✅ OUI", val: "CONFIRM_AMOUNT" }, { label: "❌ NON", val: "CANCEL" }]);
+                    }
+                    setStep('CONFIRM_CONV');
+                }
+
+                // --- 5. ROUTAGE PAYS ---
+                else if (step === 'CONFIRM_CONV') {
+                    if (val === 'CANCEL') { botSay("Annulé."); return setStep('MENU'); }
+
+                    // GABON / CAMEROUN (AUTO)
+                    if (userData.country === 'Gabon' || userData.country === 'Cameroun') {
+                        botSay(`🔄 **Traitement Automatique**\nConnexion API ${txData.operator}...\n\nVeuillez patienter la confirmation...`);
+                        submitRequest();
+                    } 
+                    // CONGO (MANUEL)
+                    else if (userData.country === 'Congo') {
+                        if (txData.type === 'deposit') {
+                            botSay(
+                                `🇨🇬 **Instructions Dépôt Airtel Congo**\n\n` +
+                                `1️⃣ Composez ** *128*8# **\n` +
+                                `2️⃣ Option **1** (Transfert)\n` +
+                                `3️⃣ Option **2** (International)\n` +
+                                `4️⃣ Pays : **Gabon**\n` +
+                                `5️⃣ Opérateur : **Airtel**\n` +
+                                `6️⃣ Numéro : **${NUM_AIRTEL_CONGO}**\n` +
+                                `7️⃣ Montant : **${txData.fcfaAmount.toLocaleString()} FCFA**\n\n` +
+                                `Une fois l'envoi terminé, **Copiez le SMS de confirmation ici** pour validation par l'IA.`,
+                                1000,
+                                [{ label: "⚠️ Le numéro ne passe pas ?", val: "BACKUP_NUMBER" }]
+                            );
+                            setStep('CONGO_SMS_VERIFY');
+                        } else {
+                            botSay(`Entrez le numéro ${txData.operator} pour recevoir les fonds :`);
+                            setStep('CONGO_WITHDRAW_PHONE');
+                        }
+                    }
+                }
+
+                // --- NUMERO SECOURS (CONGO) ---
+                else if (step === 'CONGO_SMS_VERIFY' && val === 'BACKUP_NUMBER') {
+                    botSay(
+                        `🚨 **Numéro de Secours (Moov)**\n\n` +
+                        `Si Airtel échoue, utilisez ce numéro :\n` +
+                        `📞 **${NUM_MOOV_CONGO}**\n\n` +
+                        `Même procédure. Copiez le SMS ensuite.`
+                    );
+                    setStep('CONGO_SMS_VERIFY');
+                }
+
+                // --- CONGO SMS VERIF INTELLIGENTE ---
+                else if (step === 'CONGO_SMS_VERIFY') {
+                    sysSay("🔍 Analyse du message en cours...");
+                    
+                    setTimeout(() => {
+                        const check = verifySmartAmount(val, txData.fcfaAmount);
+                        
+                        if (check.valid) {
+                            sysSay(`✅ Montant détecté : ${check.detected} FCFA. Correspondance OK.`);
+                            submitRequest();
+                        } else {
+                            botSay(
+                                `🚨 **ALERTE VALIDATION**\n` +
+                                `L'IA n'a pas trouvé le montant attendu (**${txData.fcfaAmount} FCFA**) dans votre message.\n\n` +
+                                `Vérifiez que vous avez copié le bon SMS contenant le montant transféré.\n` +
+                                `Réessayez :`
+                            );
+                            // Reste sur l'étape de vérification pour réessayer
+                        }
+                    }, 2000);
+                }
+
+                // --- CONGO PHONE RETRAIT ---
+                else if (step === 'CONGO_WITHDRAW_PHONE') {
+                    setTxData(prev => ({ ...prev, phone: val }));
+                    botSay("Enregistré. Traitement en cours...");
+                    submitRequest();
+                }
+
+                // --- ADMIN ACTIONS ---
+                if (isAdminMode) {
+                    if (val.startsWith('APPROVE_')) processTransaction(val.split('_')[1], true);
+                    else if (val.startsWith('REJECT_')) processTransaction(val.split('_')[1], false);
+                }
+            };
+
+            // --- SOUMISSION DEMANDE ---
+            const submitRequest = async () => {
+                setIsTyping(true);
+                try {
+                    await db.collection(APP_COLLECTION).doc('data').collection('pending_transactions').add({
+                        userId: userData.id,
+                        userName: `${userData.firstName} ${userData.lastName}`,
+                        country: userData.country,
+                        type: txData.type,
+                        operator: txData.operator,
+                        usdAmount: txData.usdAmount,
+                        fcfaAmount: txData.fcfaAmount,
+                        feeRate: txData.feeRate || 0,
+                        feeAmount: txData.feeAmount || 0,
+                        status: 'pending',
+                        phone: txData.phone || userData.phone, 
+                        timestamp: firebase.firestore.FieldValue.serverTimestamp(),
+                        isVerified: userData.isVerified
+                    });
+                    
+                    // MESSAGE FINAL SELON ACTION
+                    if (txData.type === 'withdraw') {
+                        botSay(
+                            `⏳ **Demande de Retrait Enregistrée**\n\n` +
+                            `⚠️ **Sécurité** : Conformément à nos procédures anti-fraude, la vérification des informations réelles prendra environ **7 heures**.\n\n` +
+                            `Les fonds seront envoyés après validation.\n\n` +
+                            `SESSION TERMINÉE.`
+                        );
+                    } else {
+                        botSay(`✅ **Demande de Dépôt Reçue**\n\nVotre compte sera crédité automatiquement dès la validation par nos services.\n\nSESSION TERMINÉE.`);
+                    }
+                    
+                    setStep('DONE');
+                    setSessionEnded(true); // Bloque l'input
+
+                } catch (e) { botSay("Erreur: " + e.message); }
+                setIsTyping(false);
+            };
+
+            // --- ADMIN PROCESS ---
+            const processTransaction = async (reqId, approved) => {
+                try {
+                    const reqRef = db.collection(APP_COLLECTION).doc('data').collection('pending_transactions').doc(reqId);
+                    const reqDoc = await reqRef.get();
+                    if (!reqDoc.exists) return botSay("⚠️ Introuvable.", 0, null, true);
+                    
+                    const req = reqDoc.data();
+                    if (req.status !== 'pending') return botSay("⚠️ Déjà traitée.", 0, null, true);
+
+                    if (approved) {
+                        const batch = db.batch();
+                        const userRef = db.collection(APP_COLLECTION).doc('data').collection('users').doc(req.userId);
+                        const companyRef = db.collection(APP_COLLECTION).doc('stats').collection('global').doc('company');
+
+                        if (req.type === 'deposit') {
+                            batch.update(userRef, { usdBalance: firebase.firestore.FieldValue.increment(req.usdAmount), hasInvested: true });
+                            batch.set(companyRef, { balance: firebase.firestore.FieldValue.increment(req.usdAmount) }, { merge: true });
+                        } else {
+                            // Retrait
+                            const userSnap = await userRef.get();
+                            if (userSnap.data().usdBalance < req.usdAmount) {
+                                botSay(`❌ Solde insuffisant.`, 0, null, true);
+                                await reqRef.update({ status: 'failed' });
+                                return;
+                            }
+                            const net = req.usdAmount - req.feeAmount;
+                            batch.update(userRef, { usdBalance: firebase.firestore.FieldValue.increment(-req.usdAmount) });
+                            batch.set(companyRef, { balance: firebase.firestore.FieldValue.increment(-net), totalFees: firebase.firestore.FieldValue.increment(req.feeAmount) }, { merge: true });
+                        }
+                        batch.update(reqRef, { status: 'approved' });
+                        await batch.commit();
+                        botSay(`✅ Transaction ${reqId} VALIDÉE.`, 0, null, true);
+                    } else {
+                        await reqRef.update({ status: 'rejected' });
+                        botSay(`❌ Transaction ${reqId} REFUSÉE.`, 0, null, true);
+                    }
+                } catch (e) { botSay("Erreur: " + e.message, 0, null, true); }
+            };
+
+            return (
+                <div className="flex flex-col h-full relative">
+                    {/* MODAL ADMIN */}
+                    {showAdminAuth && (
+                        <div className="admin-modal">
+                            <div className="bg-slate-900 p-6 rounded-xl border border-purple-500/50 w-64">
+                                <h3 className="text-center font-bold text-white mb-4">ACCÈS SUPERVISEUR</h3>
+                                <input type="password" value={adminInputCode} onChange={(e) => setAdminInputCode(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded p-2 text-center text-white mb-4" placeholder="Code PIN" />
+                                <div className="flex gap-2">
+                                    <button onClick={() => setShowAdminAuth(false)} className="flex-1 bg-slate-800 text-slate-400 py-2 rounded text-xs">Annuler</button>
+                                    <button onClick={handleAdminSubmit} className="flex-1 bg-purple-600 text-white py-2 rounded text-xs font-bold">Valider</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    <div className={`p-4 border-b flex items-center justify-between shadow-lg z-20 ${isAdminMode ? 'bg-slate-800 border-amber-500/50' : 'bg-slate-900/90 border-green-500/30'}`}>
+                        <div className="flex items-center gap-3">
+                            <div onClick={() => setShowAdminAuth(true)} className="weird-logo w-10 h-10 bg-slate-800 rounded-full flex items-center justify-center shadow-lg">
+                                {isAdminMode ? <span className="text-amber-500 font-bold">A</span> : <AlienIcon />}
+                            </div>
+                            <div><div className="font-bold text-white text-sm tracking-wide">{isAdminMode ? 'CONSOLE ADMIN' : 'ASSISTANT FINANCIER'}</div><div className={`text-[10px] font-mono flex items-center gap-1 ${isAdminMode ? 'text-amber-400' : 'text-green-400'}`}><span className={`w-1.5 h-1.5 rounded-full animate-pulse ${isAdminMode ? 'bg-amber-400' : 'bg-green-400'}`}></span> {sessionEnded ? 'SESSION TERMINÉE' : 'EN LIGNE'}</div></div>
+                        </div>
+                    </div>
+                    <div className="flex-1 overflow-y-auto p-4 flex flex-col bg-slate-900/50">
+                        {messages.map((msg, idx) => (
+                            <div key={idx} className={`flex flex-col w-full ${msg.sender.includes('bot') ? 'items-start' : msg.sender === 'system' ? 'items-center' : 'items-end'}`}>
+                                <div className={msg.sender === 'admin_bot' ? 'bot-msg admin-msg' : msg.sender === 'bot' ? 'bot-msg' : msg.sender === 'system' ? 'system-msg' : 'user-msg'}>
+                                    <div dangerouslySetInnerHTML={{__html: msg.text.replace(/\n/g, '<br>')}}></div>
+                                </div>
+                                {msg.options && (<div className="ml-2 mb-4 animate-[slideInLeft_0.5s_ease-out]">{msg.options.map(opt => (<button key={opt.val} onClick={() => handleSend(opt.val)} className={`action-btn ${opt.type === 'approve' ? 'btn-approve' : opt.type === 'reject' ? 'btn-reject' : ''}`}>{opt.label}</button>))}</div>)}
+                            </div>
+                        ))}
+                        {isTyping && <div className="bot-msg w-16 flex items-center justify-center"><div className="typing"><div className="dot"></div><div className="dot"></div><div className="dot"></div></div></div>}
+                        <div ref={messagesEndRef} />
+                    </div>
+                    <div className="bg-slate-900 p-3 border-t border-slate-800 z-20 flex gap-2">
+                        <input type="text" value={input} onChange={(e) => setInput(e.target.value)} onKeyPress={(e) => e.key === 'Enter' && handleSend()} disabled={sessionEnded || step === 'WAITING_APPROVAL'} placeholder={isAdminMode ? "Admin command..." : sessionEnded ? "Session Terminée" : "Écrivez ici..."} className="flex-1 bg-slate-950 text-white border border-slate-700 rounded-full px-4 py-3 outline-none focus:border-green-500 transition-colors text-sm font-mono disabled:opacity-50" />
+                        <button onClick={() => handleSend()} disabled={sessionEnded} className="bg-green-600 w-12 h-12 rounded-full flex items-center justify-center text-white shadow-lg active:scale-95 transition-transform disabled:opacity-50"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></button>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<BotApp />);
+    </script>
+</body>
+</html>
+
+
